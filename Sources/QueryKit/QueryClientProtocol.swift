@@ -17,6 +17,8 @@ public protocol QueryClientProtocol: AnyObject & Sendable {
 
     func invalidateAll() async
 
+    func clear() async
+
     func setQueryData<K: QueryKey, Value: Sendable>(_ key: K, value: Value) async
 
     @discardableResult
