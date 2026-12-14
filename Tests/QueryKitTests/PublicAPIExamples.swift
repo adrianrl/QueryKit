@@ -7,6 +7,9 @@ private struct SignOutButton: View {
 
     var body: some View {
         Button("Sign out") {
+            Task { await client.clear() }
+        }
+        Button("Reload everything") {
             Task { await client.invalidateAll() }
         }
     }

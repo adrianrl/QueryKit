@@ -84,6 +84,50 @@ struct QueryClientTests {
         #expect(posts == "reloaded")
     }
 
+    @Test("clear empties the cache without refetching observed queries")
+    @MainActor
+    func testClear() async throws {
+        let client = QueryClient()
+        let observer = QueryObserver<Int>()
+        observer.configure(client: client, key: TestKey.users, staleTime: 60)
+        await Task.yield() // let configure's subscribe Task run
+
+        var callCount = 0
+        await observer.fetch(loader: { @MainActor in
+            callCount += 1
+            return callCount
+        })
+
+        await client.clear()
+        for _ in 0..<5 { await Task.yield() }
+
+        #expect(callCount == 1)
+        #expect(observer.phase.value == 1)
+        let users = try await client.fetch(key: TestKey.users, staleTime: 60) { 2 }
+        #expect(users == 2)
+    }
+
+    @Test("A fetch in flight when clear runs throws and doesn't cache its value")
+    func testClearDiscardsFetchInFlight() async throws {
+        let client = QueryClient()
+        let (started, start) = AsyncStream<Void>.makeStream()
+
+        let fetch = Task {
+            try await client.fetch(key: TestKey.users, staleTime: 60) {
+                start.yield()
+                // Sleeps until clear() cancels the load, and still returns a value.
+                try? await Task.sleep(for: .seconds(60))
+                return "previous session"
+            }
+        }
+        for await _ in started { break }
+
+        await client.clear()
+
+        await #expect(throws: CancellationError.self) { try await fetch.value }
+        #expect(await client.cachedValue(for: TestKey.users) == nil)
+    }
+
     @Test("A query's staleTime wins over the client's defaultStaleTime")
     @MainActor
     func testStaleTimePrecedence() async throws {

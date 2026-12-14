@@ -14,6 +14,8 @@ public actor QueryClient: QueryClientProtocol {
 
     private var cache: [AnyHashable: AnyCacheEntry] = [:]
     private var runningTasks: [AnyHashable: Task<any Sendable, Error>] = [:]
+    /// Bumped by ``clear()``, so a fetch that was in flight doesn't cache its value.
+    private var generation = 0
     private let defaultStaleTime: TimeInterval
     private let overrideStaleTime: TimeInterval?
 
@@ -102,9 +104,13 @@ public actor QueryClient: QueryClientProtocol {
             return value
         }
 
+        let generation = self.generation
+
         // Deduplicate in-flight requests
         if let existingTask = runningTasks[key] {
-            return try await existingTask.value as! Value
+            let value = try await existingTask.value as! Value
+            guard generation == self.generation else { throw CancellationError() }
+            return value
         }
 
         // Create new task
@@ -116,16 +122,17 @@ public actor QueryClient: QueryClientProtocol {
         runningTasks[key] = task
         
         defer {
-            runningTasks[key] = nil
+            // After a `clear()`, the key may already hold the task of a newer fetch.
+            if runningTasks[key] == task {
+                runningTasks[key] = nil
+            }
         }
 
-        do {
-            let result = try await task.value as! Value
-            await write(result, for: key)
-            return result
-        } catch {
-            throw error
-        }
+        let result = try await task.value as! Value
+        // Loaded before a `clear()`: it belongs to what was cleared.
+        guard generation == self.generation else { throw CancellationError() }
+        await write(result, for: key)
+        return result
     }
 
     private func notify(key: AnyHashable, value: any Sendable) async {
@@ -158,6 +165,20 @@ public actor QueryClient: QueryClientProtocol {
         for key in observers.keys {
             notifyInvalidated(key: key)
         }
+    }
+
+    /// Empties the cache without refetching, e.g. when signing out.
+    ///
+    /// Unlike ``invalidateAll()``, queries on screen aren't told: they keep their value until
+    /// they fetch again. Fetches in flight are cancelled and throw `CancellationError`, even if
+    /// their loader returns a value, so a response for what was cleared never reaches the cache.
+    public func clear() async {
+        generation += 1
+        runningTasks.values.forEach { $0.cancel() }
+        runningTasks.removeAll()
+        gcTasks.values.forEach { $0.cancel() }
+        gcTasks.removeAll()
+        cache.removeAll()
     }
 }
 

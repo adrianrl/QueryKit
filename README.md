@@ -354,16 +354,19 @@ another response — use `setQueryData`. Observers of that key update immediatel
 await client.setQueryData(PostsKey.detail(post.id), value: post)
 ```
 
-`invalidateAll()` empties the cache and refetches every query on screen — for example,
-after signing out:
+`clear()` empties the cache without refetching — for example, after signing out, so the next
+user never sees the previous one's data. Fetches in flight are cancelled and their values
+aren't cached. Queries still on screen keep their value until they fetch again:
 
 ```swift
 @Environment(\.queryClient) private var client
 
 Button("Sign out") {
-    Task { await client.invalidateAll() }
+    Task { await client.clear() }
 }
 ```
+
+`invalidateAll()` empties the cache too, but refetches every query on screen.
 
 ### SwiftUI Previews
 
